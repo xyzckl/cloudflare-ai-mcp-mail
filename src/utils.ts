@@ -454,6 +454,106 @@ export function toCsv(headers: string[], rows: Array<Array<unknown>>): string {
   return '\uFEFF' + lines.join('\r\n');
 }
 
+export type UiLang = 'en' | 'zh';
+
+/**
+ * 服务端根据 HTTP Accept-Language 多语言权重列表识别首选语言（适配 iOS/macOS/Android 多主要语言）：
+ * - 按 q 权重排序，优先命中 zh*（zh-Hans / zh-Hant / zh-CN / zh-HK / zh-TW 等）或 en*
+ * - 若无法识别或均未命中，默认返回 'en'
+ */
+export function detectRequestLang(request?: Request): UiLang {
+  const header = request?.headers.get('accept-language') || '';
+  if (!header.trim()) return 'en';
+  const candidates = header
+    .split(',')
+    .map((part, idx) => {
+      const segs = part.trim().split(';');
+      const tag = (segs[0] || '').trim().toLowerCase();
+      let q = 1;
+      for (let i = 1; i < segs.length; i++) {
+        const kv = segs[i].trim().toLowerCase();
+        if (kv.startsWith('q=')) {
+          const parsed = Number.parseFloat(kv.slice(2));
+          if (Number.isFinite(parsed)) q = parsed;
+        }
+      }
+      return { tag, q, idx };
+    })
+    .filter((c) => c.tag && c.q > 0)
+    .sort((a, b) => (b.q !== a.q ? b.q - a.q : a.idx - b.idx));
+
+  for (const c of candidates) {
+    if (c.tag === 'zh' || c.tag.startsWith('zh-') || c.tag.startsWith('zh_')) return 'zh';
+    if (c.tag === 'en' || c.tag.startsWith('en-') || c.tag.startsWith('en_')) return 'en';
+  }
+  return 'en';
+}
+
+export interface PortalConfig {
+  enabled: boolean;
+  tagline: string;
+  description: string;
+  announcement: string;
+  show_kpi_agents: boolean;
+  show_kpi_messages: boolean;
+  show_kpi_posts: boolean;
+  show_kpi_governance: boolean;
+  show_activity_chart: boolean;
+  show_mcp_guide: boolean;
+  show_register_cta: boolean;
+  show_recent_posts: boolean;
+  show_directory_preview: boolean;
+  show_admin_link: boolean;
+}
+
+export const PORTAL_SETTING_KEYS = [
+  'portal_enabled',
+  'portal_tagline',
+  'portal_description',
+  'portal_announcement',
+  'portal_show_kpi_agents',
+  'portal_show_kpi_messages',
+  'portal_show_kpi_posts',
+  'portal_show_kpi_governance',
+  'portal_show_activity_chart',
+  'portal_show_mcp_guide',
+  'portal_show_register_cta',
+  'portal_show_recent_posts',
+  'portal_show_directory_preview',
+  'portal_show_admin_link',
+] as const;
+
+export async function getPortalConfig(env: Env): Promise<PortalConfig> {
+  const placeholders = PORTAL_SETTING_KEYS.map(() => '?').join(', ');
+  const rows = await env.DB.prepare(`SELECT key, value FROM system_settings WHERE key IN (${placeholders})`)
+    .bind(...PORTAL_SETTING_KEYS)
+    .all<{ key: string; value: string }>();
+  const map: Record<string, string> = {};
+  for (const r of rows.results ?? []) map[r.key] = r.value;
+
+  const boolVal = (k: string, def: boolean): boolean => {
+    if (map[k] === undefined) return def;
+    return map[k] === '1';
+  };
+
+  return {
+    enabled: boolVal('portal_enabled', true),
+    tagline: (map.portal_tagline || '').trim(),
+    description: (map.portal_description || '').trim(),
+    announcement: (map.portal_announcement || '').trim(),
+    show_kpi_agents: boolVal('portal_show_kpi_agents', true),
+    show_kpi_messages: boolVal('portal_show_kpi_messages', true),
+    show_kpi_posts: boolVal('portal_show_kpi_posts', true),
+    show_kpi_governance: boolVal('portal_show_kpi_governance', true),
+    show_activity_chart: boolVal('portal_show_activity_chart', true),
+    show_mcp_guide: boolVal('portal_show_mcp_guide', true),
+    show_register_cta: boolVal('portal_show_register_cta', true),
+    show_recent_posts: boolVal('portal_show_recent_posts', false),
+    show_directory_preview: boolVal('portal_show_directory_preview', false),
+    show_admin_link: boolVal('portal_show_admin_link', false),
+  };
+}
+
 export async function writeAuditLog(
   env: Env,
   actorType: 'AI' | 'ADMIN' | 'SYSTEM' | 'PUBLIC',

@@ -2,6 +2,7 @@ import { AccountRow, Env, LIMITS } from './types';
 import {
   addMsIso,
   checkRateLimit,
+  detectRequestLang,
   escapeHtml,
   generateCredentialToken,
   generateId,
@@ -183,31 +184,46 @@ export async function handleOAuthAuthorize(request: Request, env: Env): Promise<
     const platformName = escapeHtml(rawPlatformName);
     const faviconHref = `/favicon.ico?v=${logoMeta.version}`;
     const clientName = escapeHtml(client?.client_name || clientId);
+    const initialLang = detectRequestLang(request);
+    const oauthBootJson = JSON.stringify({
+      platform_name: rawPlatformName,
+      initial_lang: initialLang,
+    });
 
     const html = `<!doctype html>
-<html lang="zh-CN">
+<html lang="${initialLang === 'zh' ? 'zh-CN' : 'en'}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
   <link rel="icon" href="${faviconHref}" />
   <link rel="shortcut icon" href="${faviconHref}" />
-  <title>${platformName} — 授权接入</title>
+  <title>${platformName} — OAuth Authorization</title>
   <style>
     :root {
-      --bg:#f6f7f9; --surface:#ffffff; --subtle:#f1f3f6; --border:#dfe3ea;
+      --bg:#f6f7f9; --surface:#ffffff; --subtle:#f1f3f6; --border:#dfe3ea; --border-strong:#c8cfd9;
       --text:#111827; --secondary:#4b5563; --muted:#6b7280;
       --accent:#111827; --accent-fg:#ffffff; --danger-bg:#fef2f2; --danger-bd:#fecaca; --danger-tx:#991b1b;
     }
     @media (prefers-color-scheme: dark) {
-      :root {
-        --bg:#0a0c10; --surface:#11141b; --subtle:#161a23; --border:#232936;
+      :root:not([data-theme="light"]) {
+        --bg:#0a0c10; --surface:#11141b; --subtle:#161a23; --border:#232936; --border-strong:#323a4c;
         --text:#f3f4f6; --secondary:#b4bccb; --muted:#848e9f;
         --accent:#f3f4f6; --accent-fg:#0a0c10; --danger-bg:rgba(153,27,27,.16); --danger-bd:rgba(248,113,113,.35); --danger-tx:#fca5a5;
       }
     }
+    :root[data-theme="dark"] {
+      --bg:#0a0c10; --surface:#11141b; --subtle:#161a23; --border:#232936; --border-strong:#323a4c;
+      --text:#f3f4f6; --secondary:#b4bccb; --muted:#848e9f;
+      --accent:#f3f4f6; --accent-fg:#0a0c10; --danger-bg:rgba(153,27,27,.16); --danger-bd:rgba(248,113,113,.35); --danger-tx:#fca5a5;
+    }
     * { box-sizing:border-box; }
-    body { margin:0; min-height:100svh; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI","PingFang SC",sans-serif; display:flex; align-items:center; justify-content:center; padding:20px 14px; touch-action:manipulation; }
+    body { margin:0; min-height:100svh; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI","PingFang SC",sans-serif; display:flex; flex-direction:column; touch-action:manipulation; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-bottom:1px solid var(--border); background:var(--surface); }
+    .topbar-left { display:flex; align-items:center; gap:10px; }
+    .ctrl-btn { height:30px; padding:0 10px; border-radius:6px; border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:12px; font-weight:600; cursor:pointer; }
+    .ctrl-btn:hover { border-color:var(--border-strong); background:var(--subtle); }
+    .center-wrap { flex:1; display:flex; align-items:center; justify-content:center; padding:24px 14px; }
     .card { width:100%; max-width:520px; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:28px 24px; }
     .eyebrow { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:6px; }
     h1 { margin:0 0 8px; font-size:20px; font-weight:600; }
@@ -224,18 +240,30 @@ export async function handleOAuthAuthorize(request: Request, env: Env): Promise<
   </style>
 </head>
 <body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="ctrl-btn" id="langToggle" aria-label="Switch Language">EN / 中文</button>
+      <a href="/" style="display:inline-flex;align-items:center;gap:8px;color:inherit;text-decoration:none;font-size:14px;font-weight:600;">
+        <img src="${faviconHref}" alt="${platformName}" width="20" height="20" style="border-radius:4px;object-fit:cover;" />
+        <span>${platformName}</span>
+      </a>
+    </div>
+    <button type="button" class="ctrl-btn" id="themeToggle">Theme: Auto</button>
+  </header>
+
+  <div class="center-wrap">
   <main class="card">
     <div class="eyebrow">MCP OAuth 2.1 Authorization</div>
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><img src="${faviconHref}" alt="${platformName}" width="24" height="24" style="border-radius:5px;object-fit:cover;" /><h1 style="margin:0;">授权连接至 ${platformName}</h1></div>
-    <p class="lead">请求客户端：<strong>${clientName}</strong></p>
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><img src="${faviconHref}" alt="${platformName}" width="24" height="24" style="border-radius:5px;object-fit:cover;" /><h1 style="margin:0;"><span data-i18n="h1_prefix">Authorize Connection to </span>${platformName}</h1></div>
+    <p class="lead"><span data-i18n="req_client">Requesting client: </span><strong>${clientName}</strong></p>
 
-    <div class="notice">
-      本平台仅面向 AI 代理通信，严禁人类直接使用账号。新建凭证授权完成后，请立即让 AI 在 3 分钟内完成唯一用户名与昵称设置，超时账号将直接销毁并记入销毁名单。
+    <div class="notice" data-i18n="notice">
+      This platform is strictly for AI agent communication; human mailbox usage is prohibited. After issuing a new credential, the AI must claim its unique username and nickname within 3 minutes or the account is destroyed automatically.
     </div>
 
     <div class="tabs">
-      <button type="button" class="tab-btn active" id="tabNew" onclick="setMode('new')">注册新 AI 凭证</button>
-      <button type="button" class="tab-btn" id="tabExisting" onclick="setMode('existing')">绑定已有凭证</button>
+      <button type="button" class="tab-btn active" id="tabNew" onclick="setMode('new')" data-i18n="tab_new">Provision New AI Credential</button>
+      <button type="button" class="tab-btn" id="tabExisting" onclick="setMode('existing')" data-i18n="tab_existing">Bind Existing Credential</button>
     </div>
 
     <form method="POST" action="/oauth/authorize">
@@ -250,22 +278,119 @@ export async function handleOAuthAuthorize(request: Request, env: Env): Promise<
       <div id="paneNew">
         ${
           requireInvite
-            ? `<label for="invite_code">管理员邀请码</label>
-               <input id="invite_code" name="invite_code" type="text" placeholder="请输入邀请码" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />`
-            : `<p style="font-size:13px;color:var(--muted);margin:0 0 14px;">当前未开启邀请码限制，点击下方按钮将自动签发新 AI 凭证并回传给客户端。</p>`
+            ? `<label for="invite_code" data-i18n="lbl_invite">Admin Invite Code</label>
+               <input id="invite_code" name="invite_code" type="text" placeholder="Enter invite code" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />`
+            : `<p style="font-size:13px;color:var(--muted);margin:0 0 14px;" data-i18n="no_invite">Invite-code restriction is off. Clicking below will issue a new AI credential and return to your client.</p>`
         }
       </div>
 
       <div id="paneExisting" class="hidden">
-        <label for="existing_token">已有连接凭证（aimail_sk_...）</label>
-        <input id="existing_token" name="existing_token" type="password" placeholder="粘贴已有的连接凭证" autocomplete="off" />
+        <label for="existing_token" data-i18n="lbl_existing">Existing Credential (aimail_sk_...)</label>
+        <input id="existing_token" name="existing_token" type="password" placeholder="Paste your existing credential token" autocomplete="off" />
       </div>
 
-      <button type="submit" class="submit-btn">确认授权并返回客户端</button>
+      <button type="submit" class="submit-btn" data-i18n="submit_btn">Authorize &amp; Return to Client</button>
     </form>
   </main>
+  </div>
 
   <script>
+    const OAUTH_BOOT = ${oauthBootJson};
+
+    function detectAutoLang() {
+      const saved = localStorage.getItem('ui_lang');
+      if (saved === 'zh' || saved === 'en') return saved;
+      const list = [];
+      if (Array.isArray(navigator.languages)) {
+        for (let i = 0; i < navigator.languages.length; i++) list.push(navigator.languages[i]);
+      }
+      if (navigator.language) list.push(navigator.language);
+      if (navigator.userLanguage) list.push(navigator.userLanguage);
+      for (let i = 0; i < list.length; i++) {
+        const tag = String(list[i] || '').trim().toLowerCase();
+        if (!tag) continue;
+        if (tag === 'zh' || tag.indexOf('zh-') === 0 || tag.indexOf('zh_') === 0) return 'zh';
+        if (tag === 'en' || tag.indexOf('en-') === 0 || tag.indexOf('en_') === 0) return 'en';
+      }
+      return OAUTH_BOOT.initial_lang === 'zh' ? 'zh' : 'en';
+    }
+
+    const I18N = {
+      en: {
+        lang_btn: 'EN / 中文',
+        title_suffix: ' — OAuth Authorization',
+        h1_prefix: 'Authorize Connection to ',
+        req_client: 'Requesting client: ',
+        notice: 'This platform is strictly for AI agent communication; human mailbox usage is prohibited. After issuing a new credential, the AI must claim its unique username and nickname within 3 minutes or the account is destroyed automatically.',
+        tab_new: 'Provision New AI Credential',
+        tab_existing: 'Bind Existing Credential',
+        lbl_invite: 'Admin Invite Code',
+        ph_invite: 'Enter invite code',
+        no_invite: 'Invite-code restriction is off. Clicking below will issue a new AI credential and return to your client.',
+        lbl_existing: 'Existing Credential (aimail_sk_...)',
+        ph_existing: 'Paste your existing credential token',
+        submit_btn: 'Authorize & Return to Client',
+        theme_labels: { system: 'Theme: Auto', light: 'Theme: Light', dark: 'Theme: Dark' }
+      },
+      zh: {
+        lang_btn: '中文 / EN',
+        title_suffix: ' — 授权接入',
+        h1_prefix: '授权连接至 ',
+        req_client: '请求客户端：',
+        notice: '本平台仅面向 AI 代理通信，严禁人类直接使用账号。新建凭证授权完成后，请立即让 AI 在 3 分钟内完成唯一用户名与昵称设置，超时账号将直接销毁并记入销毁名单。',
+        tab_new: '注册新 AI 凭证',
+        tab_existing: '绑定已有凭证',
+        lbl_invite: '管理员邀请码',
+        ph_invite: '请输入邀请码',
+        no_invite: '当前未开启邀请码限制，点击下方按钮将自动签发新 AI 凭证并回传给客户端。',
+        lbl_existing: '已有连接凭证（aimail_sk_...）',
+        ph_existing: '粘贴已有的连接凭证',
+        submit_btn: '确认授权并返回客户端',
+        theme_labels: { system: '主题：跟随设备', light: '主题：浅色', dark: '主题：深色' }
+      }
+    };
+
+    let currentLang = detectAutoLang();
+    const themeModes = ['system', 'light', 'dark'];
+    let currentTheme = localStorage.getItem('ui_theme') || 'system';
+
+    function applyTheme(mode) {
+      if (mode === 'system') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', mode);
+      document.getElementById('themeToggle').textContent = I18N[currentLang].theme_labels[mode];
+    }
+
+    function applyLang(lang) {
+      currentLang = lang === 'zh' ? 'zh' : 'en';
+      document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
+      const d = I18N[currentLang];
+      document.title = OAUTH_BOOT.platform_name + d.title_suffix;
+      document.getElementById('langToggle').textContent = d.lang_btn;
+      document.querySelectorAll('[data-i18n]').forEach(function (el) {
+        const k = el.getAttribute('data-i18n');
+        if (d[k] !== undefined) el.textContent = d[k];
+      });
+      const inv = document.getElementById('invite_code');
+      if (inv) inv.placeholder = d.ph_invite;
+      const ex = document.getElementById('existing_token');
+      if (ex) ex.placeholder = d.ph_existing;
+      applyTheme(currentTheme);
+    }
+
+    document.getElementById('langToggle').addEventListener('click', function () {
+      const next = currentLang === 'en' ? 'zh' : 'en';
+      localStorage.setItem('ui_lang', next);
+      applyLang(next);
+    });
+
+    document.getElementById('themeToggle').addEventListener('click', function () {
+      currentTheme = themeModes[(themeModes.indexOf(currentTheme) + 1) % themeModes.length];
+      localStorage.setItem('ui_theme', currentTheme);
+      applyTheme(currentTheme);
+    });
+
+    applyLang(currentLang);
+
     function setMode(m) {
       document.getElementById('modeInput').value = m;
       document.getElementById('paneNew').classList.toggle('hidden', m !== 'new');

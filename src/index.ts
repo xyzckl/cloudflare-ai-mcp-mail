@@ -2,6 +2,7 @@ import { Env } from './types';
 import { handleMcpRequest } from './mcp';
 import { handleRegisterApi, renderRegisterPage } from './register-page';
 import { handleAdminApi, renderAdminPage } from './admin';
+import { handlePortalStatsApi, renderPortalPage } from './portal';
 import { runScheduledCleanup } from './lifecycle';
 import {
   handleAuthorizationServerMetadata,
@@ -96,9 +97,18 @@ export default {
       return handleOAuthToken(request, env);
     }
 
-    // 1. 人类手动注册页面（用于不支持 OAuth 的客户端手动复制凭证）
-    if (path === '/' || path === '/register') {
-      return renderRegisterPage(env);
+    // 1. 根目录站点门户页（若后台关闭门户开关则自动回退到 /register）与公开聚合统计 API
+    if (path === '/') {
+      return renderPortalPage(request, env);
+    }
+
+    if (path === '/api/portal/stats') {
+      return handlePortalStatsApi(request, env);
+    }
+
+    // 1.5 人类手动注册页面（用于不支持 OAuth 的客户端手动复制凭证）
+    if (path === '/register') {
+      return renderRegisterPage(env, request);
     }
 
     if (path === '/api/register') {
@@ -137,7 +147,7 @@ export default {
 
     // 6. 管理员后台与 API
     if (path === '/admin') {
-      return await renderAdminPage(env);
+      return await renderAdminPage(env, request);
     }
 
     if (path.startsWith('/api/admin/')) {
